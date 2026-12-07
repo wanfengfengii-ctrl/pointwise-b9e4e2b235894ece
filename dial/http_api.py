@@ -11,8 +11,10 @@ from threading import Thread
 from urllib.request import Request, urlopen
 
 from dial.activation import (
-    commit_activation, find_activation, has_line, initialize_lines, stage_activation,
+    commit_activation, find_activation, has_line, initialize_lines, read_current_version,
+    stage_activation,
 )
+from dial.bridge import BRIDGE_POLICY, initialize_bridge
 from dial.clock import advance_clock, initialize_clock, read_tick
 from dial.operations import initialize_digit_operations, submit_digit
 from dial.playout import initialize_playout, list_playback, read_playback
@@ -24,7 +26,7 @@ from history.receipts import initialize_close_receipts
 from proofing.codebook import get_proof, initialize_proofs
 from proofing.drafts import ProofDraft, submit_proof_table
 from publication.cutover import CutoverDelivery
-from publication.receipts import initialize_release_receipts
+from publication.receipts import initialize_release_receipts, read_release_receipt
 from publication.release import activate_release, release_status
 from publication.versions import initialize_release_versions
 from recordings.catalog import initialize_catalog
@@ -66,6 +68,16 @@ class LocalCutover:
                 db, receipt.operation_id, receipt.line_id, version.version,
                 version.proof_id, version.mapping, uncertain=self.delivery_mode == 'hold_unknown',
             )
+            if receipt.bridge_from_version is not None:
+                db.execute('''
+                    INSERT INTO bridge_transitions (
+                        operation_id, line_id, from_version, to_version, bridge_policy
+                    ) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (operation_id) DO NOTHING
+                ''', (
+                    receipt.operation_id, receipt.line_id, receipt.bridge_from_version,
+                    version.version, BRIDGE_POLICY,
+                ))
         if self.delivery_mode in ('hold', 'hold_unknown'):
             return CutoverDelivery(received=True)
         with self.service.transaction(self.service.phone) as db:
@@ -150,10 +162,26 @@ class TourService:
         with self.transaction(self.editorial, write=False) as db:
             return asdict(get_proof(db, _identifier(proof_id, 'proof_id')))
 
-    def activate(self, operation_id, line_id, proof_id, transport='normal'):
+    @staticmethod
+    def _receipt_payload(receipt) -> dict:
+        payload = receipt.response()
+        if receipt.bridge_from_version is not None:
+            payload['bridge'] = {
+                'operation_id': receipt.operation_id,
+                'from_version': receipt.bridge_from_version,
+                'to_version': receipt.target_version,
+            }
+            payload['bridge_policy'] = BRIDGE_POLICY
+        return payload
+
+    def activate(
+        self, operation_id, line_id, proof_id, transport='normal', bridge_from_version=None,
+    ):
         _identifier(operation_id, 'operation_id')
         _identifier(line_id, 'line_id')
         _identifier(proof_id, 'proof_id')
+        if bridge_from_version is not None:
+            bridge_from_version = _identifier(bridge_from_version, 'bridge_from_version')
         if transport not in ('normal', 'hold', 'hold_unknown', 'lose_reply'):
             raise ValueError('unknown delivery mode')
         if transport != 'normal' and not self.allow_drill:
@@ -162,8 +190,31 @@ class TourService:
             if not has_line(phone, line_id):
                 raise KeyError(f'unknown line: {line_id}')
         with closing(self.connect(self.editorial)) as db:
+            existing = read_release_receipt(db, operation_id)
+            if bridge_from_version is not None and existing is None:
+                # The duty officer designates the edition actually published on
+                # the phone line at intake.  A mismatch rejects the request
+                # before any receipt or bridge state is created, so the line
+                # keeps serving its current table and later legal swaps are
+                # not blocked.  Replays of an already bound operation are
+                # handled by the release receipt's parameter binding.
+                with self.transaction(self.phone, write=False) as phone:
+                    current = read_current_version(phone, line_id)
+                if current is None:
+                    raise ValueError(
+                        'bridge activation requires an enabled published version on the line'
+                    )
+                if current.version != bridge_from_version:
+                    raise ValueError(
+                        f'bridge source version mismatch: line actually publishes '
+                        f'{current.version}, not {bridge_from_version}'
+                    )
             adapter = LocalCutover(self, delivery=transport)
-            return activate_release(db, adapter, operation_id, line_id, proof_id).response()
+            receipt = activate_release(
+                db, adapter, operation_id, line_id, proof_id,
+                bridge_from_version=bridge_from_version,
+            )
+            return self._receipt_payload(receipt)
 
     def status(self, operation_id, probe='available'):
         _identifier(operation_id, 'operation_id')
@@ -172,7 +223,8 @@ class TourService:
         if probe == 'blocked' and not self.allow_drill:
             raise ValueError('probe controls require drill mode')
         with closing(self.connect(self.editorial)) as db:
-            return release_status(db, LocalCutover(self, probe=probe), operation_id).response()
+            receipt = release_status(db, LocalCutover(self, probe=probe), operation_id)
+            return self._receipt_payload(receipt)
 
     def open_call(self, call_id, line_id):
         _identifier(call_id, 'call_id')
@@ -225,9 +277,9 @@ def initialize_service(data_dir: str | Path, *, allow_drill: bool = False) -> To
     service = TourService(directory, assets, allow_drill)
     with service.transaction(service.phone) as db:
         for initialize in (
-            initialize_catalog, initialize_lines, initialize_sessions, initialize_playout,
-            initialize_clock, initialize_digit_operations, initialize_close_receipts,
-            initialize_playback_log,
+            initialize_catalog, initialize_lines, initialize_bridge, initialize_sessions,
+            initialize_playout, initialize_clock, initialize_digit_operations,
+            initialize_close_receipts, initialize_playback_log,
         ):
             initialize(db)
     with service.transaction(service.editorial) as db:

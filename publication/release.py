@@ -20,7 +20,8 @@ def _finish(
 
 
 def activate_release(
-    db: Connection, transport: CutoverTransport, operation_id: str, line_id: str, proof_id: str
+    db: Connection, transport: CutoverTransport, operation_id: str, line_id: str, proof_id: str,
+    bridge_from_version: str | None = None,
 ) -> ReleaseReceipt:
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -29,7 +30,10 @@ def activate_release(
             version = issue_version(db, proof_id)
         else:
             version = get_release_version(db, existing.target_version)
-        receipt = reserve_release(db, operation_id, line_id, proof_id, version.version)
+        receipt = reserve_release(
+            db, operation_id, line_id, proof_id, version.version,
+            bridge_from_version=bridge_from_version,
+        )
     if receipt.applied_tick is not None:
         return receipt
     return _finish(db, receipt, deliver_cutover(transport, receipt, version))

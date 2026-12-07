@@ -7,10 +7,11 @@ from proofing.prefixes import PrefixIndex, WAIT_TICKS
 class Selection:
     call_id: str
     selection_id: int
-    version: str
+    version: str | None
     digits: str
     first_tick: int
     deadline: int | None = None
+    bridge: dict | None = None
 
 
 @dataclass(frozen=True)

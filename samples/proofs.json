@@ -1,0 +1,20 @@
+[
+  {
+    "proof_id": "old",
+    "entries": [["2", "rec:A"], ["23", "rec:B"]],
+    "previews": {
+      "short": [{"tick": 0, "digit": "2"}, {"tick": 2}],
+      "long": [{"tick": 0, "digit": "2"}, {"tick": 1, "digit": "3"}],
+      "empty": [{"tick": 0, "digit": "9"}]
+    }
+  },
+  {
+    "proof_id": "new",
+    "entries": [["2", "rec:C"], ["24", "rec:D"]],
+    "previews": {
+      "short": [{"tick": 0, "digit": "2"}, {"tick": 2}],
+      "long": [{"tick": 0, "digit": "2"}, {"tick": 1, "digit": "4"}],
+      "empty": [{"tick": 0, "digit": "9"}]
+    }
+  }
+]

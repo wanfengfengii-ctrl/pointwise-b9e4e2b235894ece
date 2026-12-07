@@ -1,0 +1,6 @@
+[
+  {"recording_id": "A", "title": "甲", "asset_id": "bridge", "content": "甲：老榆桥早班渡口的铃声。"},
+  {"recording_id": "B", "title": "乙", "asset_id": "ferry", "content": "乙：船工讲雨季如何认水位。"},
+  {"recording_id": "C", "title": "丙", "asset_id": "market", "content": "丙：集市搬到新桥那一天。"},
+  {"recording_id": "D", "title": "丁", "asset_id": "lantern", "content": "丁：修灯人回忆最后一盏桥灯。"}
+]
